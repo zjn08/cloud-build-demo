@@ -48,7 +48,7 @@ jobs:
           set -euo pipefail
           mkdir -p out
           clang -O2 -fPIC -shared src/hello.c -o out/libhello.so
-          clang -O2 src/main.c -o out/hello
+          clang -O2 src/main.c src/hello.c -o out/hello
           ls -la out
 
       - name: Vendor CRC check (hard gate)
