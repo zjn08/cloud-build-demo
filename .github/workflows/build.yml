@@ -20,6 +20,8 @@ permissions:
 
 env:
   VERSION: ${{ github.event.inputs.version || github.ref_name }}
+  # AOSP 预编译 Clang（帖子同款）
+  CLANG_URL: https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r522817.tar.gz
 
 jobs:
   build:
@@ -37,16 +39,26 @@ jobs:
           echo "=== 磁盘 ==="; df -h / | tail -1
           echo "VERSION=$VERSION"
 
-      - name: 装 clang（要 AOSP Clang 可换成下载预编译工具链）
+      - name: 缓存 AOSP Clang
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/clang
+          key: aosp-clang-r522817
+
+      - name: 下载 AOSP Clang（posted 同款）
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq clang
-          clang --version | head -2
+          set -euo pipefail
+          if [ ! -x "${{ runner.temp }}/clang/bin/clang" ]; then
+            mkdir -p "${{ runner.temp }}/clang"
+            curl -fL --retry 3 "$CLANG_URL" | tar xz -C "${{ runner.temp }}/clang"
+          fi
+          "${{ runner.temp }}/clang/bin/clang" --version | head -2
 
       - name: Build
         run: |
           set -euo pipefail
           mkdir -p out
+          export PATH="${{ runner.temp }}/clang/bin:$PATH"
           clang -O2 -fPIC -shared src/hello.c -o out/libhello.so
           clang -O2 src/main.c src/hello.c -o out/hello
           ls -la out
