@@ -1,0 +1,82 @@
+name: Cloud Build (hard gates)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号，比如 v1.3'
+        required: true
+        default: 'v1.0'
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ github.event.inputs.version || github.ref_name }}
+
+jobs:
+  build:
+    name: Build ${{ github.event.inputs.version || github.ref_name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: 云主机信息（0 本地开销）
+        run: |
+          echo "=== CPU ==="; nproc
+          echo "=== 内存 ==="; free -h
+          echo "=== 磁盘 ==="; df -h / | tail -1
+          echo "VERSION=$VERSION"
+
+      - name: 装 clang（要 AOSP Clang 可换成下载预编译工具链）
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang
+          clang --version | head -2
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          clang -O2 -fPIC -shared src/hello.c -o out/libhello.so
+          clang -O2 src/main.c -o out/hello
+          ls -la out
+
+      - name: Vendor CRC check (hard gate)
+        run: |
+          set -euo pipefail
+          actual=$(python3 -c "import zlib;print('%08x'%(zlib.crc32(open('vendor/vendor.bin','rb').read())&0xffffffff))")
+          expect=$(tr -d ' \n' < vendor/vendor.crc)
+          echo "actual=$actual expect=$expect"
+          if [ "$actual" != "$expect" ]; then
+            echo "::error::Vendor CRC mismatch"; exit 1
+          fi
+          echo "Vendor CRC OK"
+
+      - name: Duplicate-symbol check (hard gate)
+        run: |
+          set -euo pipefail
+          nm -D --defined-only out/libhello.so | awk '{print $3}' | sort | uniq -d > dup.txt
+          if [ -s dup.txt ]; then
+            echo "::error::duplicate symbols"; cat dup.txt; exit 1
+          fi
+          echo "Duplicate-symbol check OK"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ env.VERSION }}
+          path: |
+            out/
+            dup.txt
+          if-no-files-found: error
+          retention-days: 30
